@@ -1,12 +1,13 @@
-import { readFileSync } from "node:fs";
+const { readFileSync } = require("fs");
+const flatMap = require("./flat-map.js");
 
-export function getJsonInputs(arguments_, optionArity) {
+function getJsonInputs(arguments_, optionArity) {
   const fonts = [];
   let fontPath;
   let jsonPath;
   for (let index = 0; index < arguments_.length; index++) {
     const option = arguments_[index].replace(/^--/, "-");
-    const arity = optionArity.get(option) ?? 0;
+    const arity = (optionArity.get(option) || 0);
     if (index + arity >= arguments_.length) continue;
     const value = arguments_[index + 1];
     if (option === "-font") fontPath = value;
@@ -18,7 +19,7 @@ export function getJsonInputs(arguments_, optionArity) {
   fonts.push(fontPath);
   // The official CLI inherits missing font inputs from the next -and group.
   for (let index = fonts.length - 2; index >= 0; index--) {
-    fonts[index] ??= fonts[index + 1];
+    if (fonts[index] == null) fonts[index] = fonts[index + 1];
   }
   return { fonts, jsonPath };
 }
@@ -52,8 +53,8 @@ function readCodepointsByIndex(Module, fontPath) {
   }
 }
 
-export function convertJsonToUnicode(Module, metadata, fontPaths) {
-  const variants = metadata.variants ?? [metadata];
+function convertJsonToUnicode(Module, metadata, fontPaths) {
+  const variants = (metadata.variants || [metadata]);
   const fontMaps = new Map();
   let changed = false;
   for (let variantIndex = 0; variantIndex < variants.length; variantIndex++) {
@@ -66,15 +67,25 @@ export function convertJsonToUnicode(Module, metadata, fontPaths) {
       fontMaps.set(fontPath, codepointsByIndex);
     }
     const selectedIndices = new Set(variant.glyphs.map((glyph) => glyph.index));
-    variant.glyphs = variant.glyphs.flatMap(({ index, ...glyph }) =>
-      index === undefined ? [glyph] : (codepointsByIndex.get(index) ?? []).map((unicode) => ({ unicode, ...glyph })),
-    ).sort((left, right) => left.unicode - right.unicode);
+    variant.glyphs = flatMap(variant.glyphs, (source) => {
+      const index = source.index;
+      const glyph = Object.assign({}, source);
+      delete glyph.index;
+      return index === undefined ? [glyph] : (codepointsByIndex.get(index) || []).map(
+        (unicode) => Object.assign({ unicode }, glyph),
+      );
+    }).sort((left, right) => left.unicode - right.unicode);
     if (variant.kerning) {
-      variant.kerning = variant.kerning.flatMap(({ index1, index2, ...pair }) => {
+      variant.kerning = flatMap(variant.kerning, (source) => {
+        const index1 = source.index1;
+        const index2 = source.index2;
+        const pair = Object.assign({}, source);
+        delete pair.index1;
+        delete pair.index2;
         if (index1 === undefined) return [pair];
         if (!selectedIndices.has(index1) || !selectedIndices.has(index2)) return [];
-        return (codepointsByIndex.get(index1) ?? []).flatMap((unicode1) =>
-          (codepointsByIndex.get(index2) ?? []).map((unicode2) => ({ unicode1, unicode2, ...pair })),
+        return flatMap(codepointsByIndex.get(index1) || [], (unicode1) =>
+          (codepointsByIndex.get(index2) || []).map((unicode2) => Object.assign({ unicode1, unicode2 }, pair)),
         );
       }).sort((left, right) => left.unicode1 - right.unicode1 || left.unicode2 - right.unicode2);
     }
@@ -82,3 +93,5 @@ export function convertJsonToUnicode(Module, metadata, fontPaths) {
   }
   return changed;
 }
+
+module.exports = { convertJsonToUnicode, getJsonInputs };

@@ -1,14 +1,31 @@
 {
-  "name": "@uno/fonts",
+  "name": "@uno.build/fonts",
   "version": "0.1.0",
-  "license": "MIT",
   "type": "module",
+  "license": "MIT",
+  "description": "MTSDF atlas generator for Node.js",
+  "homepage": "https://uno.build",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/uno-build/fonts"
+  },
+  "keywords": [
+    "MTSDF",
+    "atlas",
+    "fonts",
+    "node.js"
+  ],
   "bin": {
-    "main": "cli/main.mjs"
+    "main": "cli/main.js"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "files": [
     "cli/",
-    "dist/"
+    "dist/",
+    "THIRD_PARTY_NOTICES.md",
+    "licenses/"
   ],
   "scripts": {
     "dev": "vite",
@@ -24,7 +41,8 @@
     "test:cli": "node tests/check-cli.mjs && node tests/check-mtsdfx.mjs",
     "test:browser:prepare": "bash tests/run-browser-tests.sh",
     "test:browser": "npm run test:browser:prepare && node tests/run-browser-tests.mjs",
-    "reference:update": "node tests/reference/corpus.mjs"
+    "reference:update": "node tests/reference/corpus.mjs",
+    "prepublishOnly": "npm run build:wasm && npm test"
   },
   "devDependencies": {
     "playwright": "1.63.0",
@@ -32,6 +50,9 @@
     "vite": "^8.1.4"
   },
   "dependencies": {
-    "pngjs": "^7.0.0"
+    "pngjs": "^3.4.0"
+  },
+  "engines": {
+    "node": ">=8.0.0"
   }
 }

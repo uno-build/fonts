@@ -1,7 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
-import { extname } from "node:path";
-import { PNG } from "pngjs";
+const { randomBytes } = require("crypto");
+const { writeFileSync } = require("fs");
+const { extname } = require("path");
+const { PNG } = require("pngjs");
+const flatMap = require("./flat-map.js");
 
 const UNSUPPORTED_OPTIONS = new Set(["-emrange", "-aemrange", "-apxrange", "-arfont", "-shadronpreview"]);
 const REPLACED_OPTIONS = new Set(["-pxrange", "-effectpxrange", "-format", "-imageout", "-json"]);
@@ -13,7 +14,7 @@ Extended MTSDF mode:
       RGB distance range in pixels (default: ${defaults.pxRange}).
   -effectpxrange <range>
       Alpha/effect distance range in pixels (default: ${defaults.effectPxRange(defaults.size, defaults.pxRange)} at the default size and RGB range).
-      Computed using the configured effectPxRange function in cli/main.mjs.
+      Computed using the configured effectPxRange function in cli/main.js.
       Uses -size, or -minsize when supplied without -size, otherwise ${defaults.size}.
       Both ranges must be positive. Only symmetric pixel ranges are supported.
       Outputs: PNG (-imageout), JSON (-json), CSV (-csv).
@@ -22,12 +23,12 @@ Extended MTSDF mode:
       Missing PNG/JSON paths replace the font extension with ${defaults.imageExtension}/${defaults.jsonExtension}.
       Artery Font and Shadron exports are not supported in this mode.`;
 
-export function prepareMtsdfx(arguments_, optionArity, defaults) {
+function prepareMtsdfx(arguments_, optionArity, defaults) {
   const entries = [];
   for (let index = 0; index < arguments_.length;) {
     const argument = arguments_[index];
     const option = argument.startsWith("--") ? argument.slice(1) : argument;
-    const arity = optionArity.get(option) ?? 0;
+    const arity = (optionArity.get(option) || 0);
     const complete = index + arity < arguments_.length;
     const args = arguments_.slice(index, index + (complete ? arity + 1 : 1));
     entries.push({ option, args, complete });
@@ -42,14 +43,14 @@ export function prepareMtsdfx(arguments_, optionArity, defaults) {
   }
   if (!extended) {
     if (options.has("-effectpxrange")) throw new Error("-effectpxrange requires -type mtsdfx.");
-    return { arguments: entries.flatMap((entry) => entry.args), extended: false };
+    return { arguments: flatMap(entries, (entry) => entry.args), extended: false };
   }
 
   const information = entries.find(({ option, args }) => option === "-help" || option === "-version"
     || (option === "-errorcorrection" && args[1] === "help"));
   if (information) {
     return {
-      arguments: entries.filter((entry) => entry.option !== "-effectpxrange").flatMap((entry) => entry.args),
+      arguments: flatMap(entries.filter((entry) => entry.option !== "-effectpxrange"), (entry) => entry.args),
       extended: true,
       informationOnly: true,
       help: information.option === "-help" ? helpText(defaults) : undefined,
@@ -64,7 +65,7 @@ export function prepareMtsdfx(arguments_, optionArity, defaults) {
     if (options.has(option) && !options.get(option)) throw new Error(`${option} requires a non-empty output path.`);
   }
   const pxRange = options.has("-pxrange") ? Number(options.get("-pxrange")) : defaults.pxRange;
-  const size = Number(options.get("-size") ?? options.get("-minsize") ?? defaults.size);
+  const size = Number((options.has("-size") ? options.get("-size") : options.has("-minsize") ? options.get("-minsize") : defaults.size));
   const effectPxRange = options.has("-effectpxrange")
     ? Number(options.get("-effectpxrange"))
     : defaults.effectPxRange(size, pxRange);
@@ -80,7 +81,7 @@ export function prepareMtsdfx(arguments_, optionArity, defaults) {
 
   return {
     arguments: [
-      ...entries.filter((entry) => !REPLACED_OPTIONS.has(entry.option)).flatMap((entry) => entry.args),
+      ...flatMap(entries.filter((entry) => !REPLACED_OPTIONS.has(entry.option)), (entry) => entry.args),
       "-pxrange", String(effectPxRange),
     ],
     extended: true,
@@ -91,7 +92,7 @@ export function prepareMtsdfx(arguments_, optionArity, defaults) {
   };
 }
 
-export function runMtsdfx(Module, arguments_, options, convertJson) {
+function runMtsdfx(Module, arguments_, options, convertJson) {
   if (options.informationOnly || !(options.imagePath || options.jsonPath)) {
     const status = Module.callMain(arguments_);
     if (options.help && status === 0) process.stdout.write(`${options.help}\n`);
@@ -99,7 +100,7 @@ export function runMtsdfx(Module, arguments_, options, convertJson) {
   }
 
   // Keep the float atlas in MEMFS; only the finished PNG/JSON reach the host.
-  const temporary = `/__mtsdfx_${randomUUID()}__`;
+  const temporary = `/__mtsdfx_${randomBytes(16).toString("hex")}__`;
   const imagePath = `${temporary}/atlas.bin`;
   const jsonPath = `${temporary}/atlas.json`;
   Module.FS.mkdir(temporary);
@@ -159,3 +160,5 @@ export function runMtsdfx(Module, arguments_, options, convertJson) {
     Module.FS.rmdir(temporary);
   }
 }
+
+module.exports = { prepareMtsdfx, runMtsdfx };

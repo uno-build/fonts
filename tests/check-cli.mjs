@@ -19,7 +19,8 @@ import createModule from "../dist/msdf-atlas.js";
 
 const testsDirectory = dirname(fileURLToPath(import.meta.url));
 const root = resolve(testsDirectory, "..");
-const cli = join(root, "cli/main.mjs");
+const cli = join(root, "cli/main.js");
+const cliNode = process.env.MSDF_CLI_NODE || process.execPath;
 const nativeCli = resolve(process.env.MSDF_NATIVE_CLI || join(root, ".wasm-deps/native-reference/bin/msdf-atlas-gen"));
 const fixtures = join(testsDirectory, "reference/fixtures");
 
@@ -61,7 +62,7 @@ async function compareCase(name, args, cwd, { outputs = [], status, captureOutpu
   const reference = run(nativeCli, args, cwd);
   const referenceOutputs = captureOutputs ? new Map(await Promise.all(outputs.map(async (path) => [path, await readFile(path)]))) : new Map();
   await removeOutputs(outputs);
-  const wasm = run(process.execPath, [cli, ...args], cwd);
+  const wasm = run(cliNode, [cli, ...args], cwd);
 
   assert.equal(wasm.status, reference.status, `${name}: exit code`);
   assert.deepEqual(wasm.stdout, reference.stdout, `${name}: stdout bytes`);
@@ -131,11 +132,11 @@ try {
   const defaultJson = regular.replace(/\.ttf$/, ".json");
   const explicitPng = join(outputDirectory, "explicit.png");
   const explicitJson = join(outputDirectory, "explicit.json");
-  const defaultResult = run(process.execPath, [cli, "-font", regular], temporary);
+  const defaultResult = run(cliNode, [cli, "-font", regular], temporary);
   assert.equal(defaultResult.status, 0, defaultResult.stderr.toString());
   const defaultParameters = generationParameters(defaultResult.stderr);
   for (const parameter of [
-    "-type mtsdfx", "-size 32", "-pxrange 8", "-effectpxrange 16", "-format png",
+    "-type mtsdfx", "-size 64", "-pxrange 16", "-effectpxrange 32", "-format png",
     '-chars "[0x20, 0x7e]"', `-font ${JSON.stringify(regular)}`,
     `-imageout ${JSON.stringify(defaultPng)}`, `-json ${JSON.stringify(defaultJson)}`,
   ]) {
@@ -144,12 +145,12 @@ try {
   assert.doesNotMatch(defaultParameters, /__msdf_atlas_host__|__mtsdfx_/, "parameters use host paths");
   const defaultMetadata = JSON.parse(await readFile(defaultJson, "utf8"));
   assert.equal(defaultMetadata.atlas.type, "mtsdfx");
-  assert.equal(defaultMetadata.atlas.size, 32);
-  assert.equal(defaultMetadata.atlas.distanceRange, 8);
-  assert.equal(defaultMetadata.atlas.effectDistanceRange, 16);
-  const explicitResult = run(process.execPath, [
-    cli, "-font", regular, "-type", "mtsdfx", "-size", "32", "-pxrange", "8",
-    "-effectpxrange", "16",
+  assert.equal(defaultMetadata.atlas.size, 64);
+  assert.equal(defaultMetadata.atlas.distanceRange, 16);
+  assert.equal(defaultMetadata.atlas.effectDistanceRange, 32);
+  const explicitResult = run(cliNode, [
+    cli, "-font", regular, "-type", "mtsdfx", "-size", "64", "-pxrange", "16",
+    "-effectpxrange", "32",
     "-imageout", explicitPng, "-json", explicitJson,
   ], temporary);
   assert.equal(explicitResult.status, 0, explicitResult.stderr.toString());
@@ -158,7 +159,7 @@ try {
 
   for (const fontPath of [regular, "fuentes con espacio Ω/Lato Regular Ω.ttf"]) {
     await removeOutputs([defaultPng, defaultJson]);
-    const result = run(process.execPath, [cli, fontPath], temporary);
+    const result = run(cliNode, [cli, fontPath], temporary);
     assert.equal(result.status, 0, result.stderr.toString());
     assert.equal(generationParameters(result.stderr), defaultParameters, "positional and relative paths print the same resolved parameters");
     assert.deepEqual(await readFile(defaultPng), await readFile(explicitPng), "positional font PNG matches -font");
@@ -167,7 +168,7 @@ try {
 
   for (const override of ["imageout", "json"]) {
     await removeOutputs([defaultPng, defaultJson, explicitPng, explicitJson]);
-    const result = run(process.execPath, [
+    const result = run(cliNode, [
       cli, ...(override === "imageout" ? [] : ["--font"]), "fuentes con espacio Ω/Lato Regular Ω.ttf", "--chars", "65",
       "--type", "sdf", "--size", "24", "--pxrange", "4", "--fontname", "-json",
       `--${override}`, override === "imageout" ? explicitPng : explicitJson,
@@ -362,7 +363,7 @@ try {
   assert.equal(trailingMetadata.glyphs.length, 242, "trailing -and exports the single font charset");
   assertUnicodeGlyphs(trailingMetadata, "trailing -and");
 
-  const { convertJsonToUnicode } = await import("../cli/unicode-json.mjs");
+  const { convertJsonToUnicode } = await import("../cli/unicode-json.js");
   const Module = await createModule({ print() {}, printErr() {} });
   const syntheticGlyphs = [0, 1, 2, 3, 40, 330].map((index) => ({
     index, advance: index / 1000,
@@ -401,7 +402,7 @@ try {
   assert.deepEqual(synthetic, convertedSnapshot, "existing Unicode JSON is unchanged");
 
   const packageJson = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-  assert.equal(packageJson.bin?.main, "cli/main.mjs", "package-local bin entry");
+  assert.equal(packageJson.bin?.main, "cli/main.js", "package-local bin entry");
 
   console.log(JSON.stringify({
     cases: 22,

@@ -11,6 +11,7 @@ const server = await createServer({
 let browser;
 try {
   await server.listen();
+  console.log(`Browser test server: PID ${process.pid}, port ${server.httpServer.address().port}`);
   browser = await chromium.launch();
   const page = await browser.newPage();
   const errors = [];
@@ -34,5 +35,7 @@ try {
     await browser?.close();
   } finally {
     await server.close();
+    assert.equal(server.httpServer.listening, false, "Test server must stop listening");
+    assert.ok(!browser?.isConnected(), "Test browser must be closed");
   }
 }

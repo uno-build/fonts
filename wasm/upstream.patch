@@ -87,7 +87,7 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
  if(NOT MSDFGEN_DISABLE_PNG AND NOT TARGET PNG::PNG)
      find_package(PNG REQUIRED)
  endif()
-@@ -119,10 +181,61 @@ endif()
+@@ -119,10 +181,81 @@ endif()
  set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT msdf-atlas-gen)
  
  target_compile_features(msdf-atlas-gen PUBLIC cxx_std_11)
@@ -145,6 +145,26 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
 +        OUTPUT_NAME msdf-atlas
 +        SUFFIX ".js"
 +        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/dist"
++    )
++
++    # Keep the browser ESM build and a separate CommonJS CLI runtime.
++    add_executable(msdf-atlas-node wasm/msdf-atlas-wasm.cpp msdf-atlas-gen/main.cpp)
++    foreach(property COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES LINK_LIBRARIES)
++        get_target_property(value msdf-atlas-wasm ${property})
++        set_property(TARGET msdf-atlas-node PROPERTY ${property} "${value}")
++    endforeach()
++    get_target_property(node_link_options msdf-atlas-wasm LINK_OPTIONS)
++    list(REMOVE_ITEM node_link_options "SHELL:-s EXPORT_ES6=1" "SHELL:-s ENVIRONMENT=web,worker,node")
++    target_link_options(msdf-atlas-node PRIVATE ${node_link_options}
++        "SHELL:-s EXPORT_ES6=0"
++        "SHELL:-s ENVIRONMENT=node"
++        # 0 enables the oldest JS fallbacks. Node 8 is verified by CLI tests.
++        "SHELL:-s MIN_NODE_VERSION=0"
++    )
++    set_target_properties(msdf-atlas-node PROPERTIES
++        OUTPUT_NAME msdf-atlas
++        SUFFIX ".js"
++        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/dist/node"
 +    )
 +endif()
  target_link_libraries(msdf-atlas-gen PUBLIC msdfgen::msdfgen)

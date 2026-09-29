@@ -11,17 +11,17 @@ generator compiled to WASM through a Node.js CLI.
 
 ## Quick start
 
-With Node.js and npm installed, generate an atlas and its layout from a local
-font file:
+With Node.js 8.0.0 or later and npm installed, generate an atlas and its layout
+from a local font file:
 
 ```sh
-npx @uno/fonts font.ttf
+npx @uno.build/fonts font.ttf
 ```
 
 This is equivalent to specifying the defaults explicitly:
 
 ```sh
-npx @uno/fonts \
+npx @uno.build/fonts \
   -font font.ttf \
   -imageout font.png \
   -json font.json \
@@ -87,7 +87,7 @@ For example, to override the defaults with a size of `48`, an RGB range of
 `8`, and an alpha range of `32`:
 
 ```sh
-npx @uno/fonts \
+npx @uno.build/fonts \
   -font font.ttf \
   -type mtsdfx -size 48 -pxrange 8 -effectpxrange 32 \
   -imageout atlas-mtsdfx.png -json atlas-mtsdfx.json
@@ -152,10 +152,25 @@ The extension's limits are:
 - Font selection, variable fonts, multiple inputs, fixed size, and both Y
   origins are exercised by the extension's tests. `mtsdfx` does not imply
   all glyphs or a fixed font size.
-- The extension is implemented by the Node CLI. Use `npx @uno/fonts` to
+- The extension is implemented by the Node CLI. Use `npx @uno.build/fonts` to
   generate `mtsdfx` atlases.
 
+## Third-party licenses
+
+This software is based in part on the work of the FreeType Team.
+Portions of this software are copyright © 2024 The FreeType Project
+(https://www.freetype.org). All rights reserved.
+
+See [Third-party notices](./THIRD_PARTY_NOTICES.md) for the components included
+in the WebAssembly build and their license texts, distributed with this package.
+
 ## Development
+
+The CLI uses CommonJS and requires Node.js 8.0.0 or later. Development and publishing use Vite and
+Playwright, which require Node.js `^20.19.0 || >=22.12.0` with the current dependencies.
+The build produces a browser ES module and a separate Node-compatible WASM loader
+in `dist/node/`. To run the CLI tests against an older Node binary, use
+`MSDF_CLI_NODE=/path/to/node npm run test:cli` from the development environment.
 
 To build from source, clone the original
 [msdf-atlas-gen repository](https://github.com/Chlumsky/msdf-atlas-gen) into
@@ -213,3 +228,21 @@ below are relative to the project root unless shown as absolute paths.
 | `MSDF_NATIVE_CLI`            | `.wasm-deps/native-reference/bin/msdf-atlas-gen` | Reference executable used by tests. Set this too if the native build uses a custom dependency directory. |
 
 Use absolute paths for build-directory overrides.
+
+## Test package
+
+```sh
+npm run build:wasm
+npm pack
+npx file:./uno.build-fonts-0.1.0.tgz tests/assets/complex.ttf
+```
+
+## Publishing to npm
+
+```sh
+npm publish
+```
+
+`npm publish` automatically runs `prepublishOnly`, which builds WASM and the
+API once, then runs the full test suite. Publication proceeds only if both
+succeed; no separate build, test, or `prepublishOnly` command is needed.

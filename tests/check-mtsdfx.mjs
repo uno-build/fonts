@@ -8,7 +8,8 @@ import { PNG } from "pngjs";
 import createModule from "../dist/msdf-atlas.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const cli = join(root, "cli/main.mjs");
+const cli = join(root, "cli/main.js");
+const cliNode = process.env.MSDF_CLI_NODE || process.execPath;
 const nativeCli = resolve(process.env.MSDF_NATIVE_CLI || join(root, ".wasm-deps/native-reference/bin/msdf-atlas-gen"));
 const fixtures = join(root, "tests/reference/fixtures");
 
@@ -23,7 +24,7 @@ const fonts = join(temporary, "fuentes con espacio Ω");
 let cases = 0;
 
 function run(args, native = false) {
-  const result = spawnSync(native ? nativeCli : process.execPath, native ? args : [cli, ...args], {
+  const result = spawnSync(native ? nativeCli : cliNode, native ? args : [cli, ...args], {
     cwd: temporary,
     env: { ...process.env, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
     encoding: "utf8",
@@ -72,8 +73,8 @@ async function compareAtlas(name, {
   input,
   type = "mtsdfx",
   rangeArguments = [],
-  rgbRange = 8,
-  effectRange = 12,
+  rgbRange = 16,
+  effectRange = 16,
   origin = "bottom",
   aliases = false,
   relativePaths = false,
@@ -191,24 +192,24 @@ try {
   });
   assert.equal(defaults.metadata.glyphs.length, 3, "explicit charset is retained");
   assert.equal(defaults.atlas.size, 24, "explicit size is retained");
-  const defaultRangeScale = defaults.metadata.atlas.effectDistanceRange / defaults.metadata.atlas.distanceRange;
-  let prematureQuantizationChangesPixels = false;
-  for (let offset = 0; offset < defaults.floats.length; offset += 4) {
-    if ((offset / 4) % 4 === 3) continue;
-    const value = defaults.floats.readFloatLE(offset);
-    if (quantize((value - 0.5) * defaultRangeScale + 0.5) !== quantize((quantize(value) / 255 - 0.5) * defaultRangeScale + 0.5)) {
-      prematureQuantizationChangesPixels = true;
-      break;
-    }
-  }
-  assert.ok(prematureQuantizationChangesPixels, "fixture detects conversion after premature 8-bit quantization");
-
   const bottom = await compareAtlas("custom bottom", {
     input: standardInput,
     rangeArguments: ["-pxrange", "4", "-effectpxrange", "20"],
     rgbRange: 4,
     effectRange: 20,
   });
+  const customRangeScale = bottom.metadata.atlas.effectDistanceRange / bottom.metadata.atlas.distanceRange;
+  let prematureQuantizationChangesPixels = false;
+  for (let offset = 0; offset < bottom.floats.length; offset += 4) {
+    if ((offset / 4) % 4 === 3) continue;
+    const value = bottom.floats.readFloatLE(offset);
+    if (quantize((value - 0.5) * customRangeScale + 0.5) !== quantize((quantize(value) / 255 - 0.5) * customRangeScale + 0.5)) {
+      prematureQuantizationChangesPixels = true;
+      break;
+    }
+  }
+  assert.ok(prematureQuantizationChangesPixels, "fixture detects conversion after premature 8-bit quantization");
+
   const top = await compareAtlas("double-dash aliases top 漢", {
     input: ["--font", regular, "--chars", "[0x41, 0x43]", "--size", "24"],
     type: "mtsdfx",
@@ -252,9 +253,9 @@ try {
   const defaultSize = await compareAtlas("CLI default size", {
     input: ["-font", regular, "-chars", "65"],
     image: false,
-    effectRange: 16,
+    effectRange: 32,
   });
-  assert.equal(defaultSize.atlas.size, 32, "CLI default size");
+  assert.equal(defaultSize.atlas.size, 64, "CLI default size");
   await compareAtlas("effect range scales with size", {
     input: [...standardInput, "--size", "64"],
     effectRange: 32,
@@ -267,6 +268,8 @@ try {
   });
   await compareAtlas("fractional default effect range", {
     input: [...standardInput, "-size", "25"],
+    rangeArguments: ["-pxrange", "8"],
+    rgbRange: 8,
     effectRange: 12.5,
   });
   await compareAtlas("effect range uses minimum size", {
@@ -275,7 +278,7 @@ try {
   });
   const allGlyphs = await compareAtlas("allglyphs Unicode with native packing", {
     input: ["-font", join(fixtures, "ChangaOne.ttf"), "-allglyphs", "-size", "16"],
-    effectRange: 8,
+    effectRange: 16,
     nativeReference: true,
     nativeMappings: [[32, 3], [65, 36], [193, 128], [225, 160], [241, 176]],
   });
@@ -287,7 +290,7 @@ try {
   const directModule = await createModule({ print() {}, printErr() {} });
   directModule.FS.writeFile("/changa.ttf", await readFile(join(fixtures, "ChangaOne.ttf")));
   assert.equal(directModule.callMain([
-    "-font", "/changa.ttf", "-allglyphs", "-type", "mtsdf", "-size", "16", "-pxrange", "8",
+    "-font", "/changa.ttf", "-allglyphs", "-type", "mtsdf", "-size", "16", "-pxrange", "16",
     "-threads", "1", "-format", "binfloat", "-imageout", "/atlas.bin", "-json", "/atlas.json",
   ]), 0, "direct official WASM allglyphs reference succeeds");
   assert.deepEqual(Buffer.from(directModule.FS.readFile("/atlas.bin")), allGlyphs.floats, "Unicode conversion leaves the direct official WASM float pixels unchanged");
@@ -297,7 +300,7 @@ try {
   const aliases = await compareAtlas("glyph selection aliases and U+0000", {
     input: ["-font", regular, "-glyphs", "0,1,2,3,40,330", "-size", "16"],
     image: false,
-    effectRange: 8,
+    effectRange: 16,
   });
   assert.deepEqual(aliases.metadata.glyphs.map((glyph) => glyph.unicode), [0, 32, 45, 65, 86, 160, 173, 8208], "mtsdfx exports every real alias and U+0000");
   const { unicode: _space, ...spaceGeometry } = aliases.metadata.glyphs.find((glyph) => glyph.unicode === 32);

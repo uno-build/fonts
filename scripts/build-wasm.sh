@@ -23,9 +23,15 @@ emcmake cmake -S "$SOURCE" -B "$BUILD" -G Ninja \
   -DMSDF_ATLAS_ENABLE_THREADS=OFF \
   -DMSDF_ATLAS_SKIA_ROOT="$DEPS/skia-wasm" \
   -DMSDF_ATLAS_WASM_DEPS_ROOT="$DEPS/wasm-prefix"
-cmake --build "$BUILD" --target msdf-atlas-wasm
+cmake --build "$BUILD" --target msdf-atlas-wasm msdf-atlas-node
 
-mkdir -p "$DIST"
+mkdir -p "$DIST/node"
 cp "$BUILD/dist/msdf-atlas.js" "$BUILD/dist/msdf-atlas.wasm" "$DIST/"
+cp "$BUILD/dist/node/msdf-atlas.js" "$BUILD/dist/node/msdf-atlas.wasm" "$DIST/node/"
+# LLVM emits sign-extension instructions introduced after the original WASM MVP.
+# Lower them for Node 8 while preserving the browser build's existing binary.
+"$DEPS/emsdk/upstream/bin/wasm-opt" "$BUILD/dist/node/msdf-atlas.wasm" \
+  --signext-lowering -o "$DIST/node/msdf-atlas.wasm"
+printf '{ "type": "commonjs" }\n' > "$DIST/node/package.json"
 npm --prefix "$ROOT" run build:api
 wc -c "$DIST/msdf-atlas.wasm"

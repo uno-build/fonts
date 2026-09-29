@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 
-import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { dirname, extname, isAbsolute, parse, resolve } from "node:path";
-import createModule from "../dist/msdf-atlas.js";
-import { prepareMtsdfx, runMtsdfx } from "./mtsdfx.mjs";
-import { convertJsonToUnicode, getJsonInputs } from "./unicode-json.mjs";
+const { readFileSync, realpathSync, statSync, writeFileSync } = require("fs");
+const { dirname, extname, isAbsolute, parse, resolve } = require("path");
+const createModule = require("../dist/node/msdf-atlas.js");
+const useCompatibleNodeFS = require("./nodefs.js");
+const { prepareMtsdfx, runMtsdfx } = require("./mtsdfx.js");
+const { convertJsonToUnicode, getJsonInputs } = require("./unicode-json.js");
 
 // Edit CLI defaults here. Explicit command-line options take precedence.
 const DEFAULTS = {
@@ -63,7 +64,7 @@ function applyDefaults(arguments_) {
     if (option === "-font" || option === "-varfont") {
       fontPath = value === undefined ? undefined : splitVariableFontSuffix(value, option)[0];
     }
-    index += OPTION_ARITY.get(option) ?? 0;
+    index += (OPTION_ARITY.get(option) || 0);
   }
 
   const defaults = [];
@@ -107,7 +108,7 @@ function windowsMountPoint(hostPath) {
 function virtualAbsolutePath(hostPath) {
   if (process.platform === "win32") {
     const root = parse(hostPath).root;
-    const relativePath = hostPath.slice(root.length).replaceAll("\\", "/");
+    const relativePath = hostPath.slice(root.length).replace(/\\/g, "/");
     return `${windowsMountPoint(hostPath)}/${relativePath}`;
   }
   return `${HOST_MOUNT}${hostPath}`;
@@ -160,7 +161,7 @@ function printGenerationParameters(arguments_, options) {
     if (["-help", "-version", "-printvaraxes"].includes(option)
       || (option === "-errorcorrection" && arguments_[index + 1] === "help")) return;
     suppliedOptions.add(option);
-    index += OPTION_ARITY.get(option) ?? 0;
+    index += (OPTION_ARITY.get(option) || 0);
   }
   if (!suppliedOptions.has("-font") && !suppliedOptions.has("-varfont")) return;
 
@@ -178,7 +179,7 @@ function printGenerationParameters(arguments_, options) {
   let rows = [];
   for (let index = 0; index < parameters.length; index++) {
     const option = officialOption(parameters[index]);
-    const arity = OPTION_ARITY.get(option) ?? 0;
+    const arity = (OPTION_ARITY.get(option) || 0);
     rows.push({
       option,
       label: formatArgument(parameters[index]),
@@ -189,7 +190,8 @@ function printGenerationParameters(arguments_, options) {
   if (rows.some(({ option }) => option === "-pxrange")) {
     const effectRows = rows.filter(({ option }) => option === "-effectpxrange");
     rows = rows.filter(({ option }) => option !== "-effectpxrange");
-    const rangeIndex = rows.findLastIndex(({ option }) => option === "-pxrange");
+    let rangeIndex = rows.length - 1;
+    while (rangeIndex >= 0 && rows[rangeIndex].option !== "-pxrange") rangeIndex--;
     rows.splice(rangeIndex + 1, 0, ...effectRows);
   }
   const useColor = process.env.NO_COLOR === undefined && process.env.FORCE_COLOR !== "0"
@@ -203,82 +205,90 @@ function printGenerationParameters(arguments_, options) {
   process.stderr.write(`${color("Atlas parameters:", "1;36")}\n${lines.join("\n")}\n\n`);
 }
 
-const inputArguments = process.argv.slice(2);
-// A leading font path is shorthand for -font; option operands stay untouched.
-if (inputArguments.length && !inputArguments[0].startsWith("-")) inputArguments.unshift("-font");
-const cliArguments = applyDefaults(inputArguments);
-const jsonInputs = getJsonInputs(cliArguments, OPTION_ARITY);
-let jsonWritten = false;
-let options;
-try {
-  options = prepareMtsdfx(cliArguments, OPTION_ARITY, DEFAULTS);
-} catch (error) {
-  process.stderr.write(`${error.message}\n`);
-  process.exit(1);
-}
-
-const Module = await createModule({
-  print: (line) => process.stdout.write(`${line}\n`),
-  printErr: (line) => {
-    if (line === "Glyph layout and metadata written into JSON file.") jsonWritten = true;
-    if (options.extended && !options.informationOnly && (options.imagePath || options.jsonPath)
-      && (line === "Atlas image file saved." || line === "Glyph layout and metadata written into JSON file.")) return;
-    process.stderr.write(`${line}\n`);
-  },
-});
-
-ensureDirectory(Module.FS, HOST_MOUNT);
-
-if (process.platform === "win32") {
-  const hostPaths = [process.cwd(), ...absolutePathArguments(cliArguments)];
-  const mountedRoots = new Set();
-  for (const hostPath of hostPaths) {
-    const root = parse(hostPath).root;
-    if (mountedRoots.has(root)) continue;
-    mountedRoots.add(root);
-    const mountPoint = windowsMountPoint(hostPath);
-    ensureDirectory(Module.FS, mountPoint);
-    Module.FS.mount(Module.NODEFS, { root }, mountPoint);
+async function main() {
+  const inputArguments = process.argv.slice(2);
+  // A leading font path is shorthand for -font; option operands stay untouched.
+  if (inputArguments.length && !inputArguments[0].startsWith("-")) inputArguments.unshift("-font");
+  const cliArguments = applyDefaults(inputArguments);
+  const jsonInputs = getJsonInputs(cliArguments, OPTION_ARITY);
+  let jsonWritten = false;
+  let options;
+  try {
+    options = prepareMtsdfx(cliArguments, OPTION_ARITY, DEFAULTS);
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    process.exit(1);
   }
-  Module.FS.chdir(virtualAbsolutePath(process.cwd()));
-} else {
-  Module.FS.mount(Module.NODEFS, { root: "/" }, HOST_MOUNT);
-  const mountRoots = new Set([
-    posixMountRoot(`${process.cwd()}/.`),
-    ...absolutePathArguments(cliArguments).map(posixMountRoot),
-  ]);
-  mountRoots.delete(null);
-  for (const mountRoot of mountRoots) {
-    if (mountRoot === HOST_MOUNT) continue;
-    let realMountRoot;
-    try {
-      realMountRoot = realpathSync(mountRoot);
-      if (!statSync(realMountRoot).isDirectory()) continue;
-    } catch {
-      continue;
+
+  const Module = await createModule({
+    print: (line) => process.stdout.write(`${line}\n`),
+    printErr: (line) => {
+      if (line === "Glyph layout and metadata written into JSON file.") jsonWritten = true;
+      if (options.extended && !options.informationOnly && (options.imagePath || options.jsonPath)
+        && (line === "Atlas image file saved." || line === "Glyph layout and metadata written into JSON file.")) return;
+      process.stderr.write(`${line}\n`);
+    },
+  });
+
+  useCompatibleNodeFS(Module);
+  ensureDirectory(Module.FS, HOST_MOUNT);
+
+  if (process.platform === "win32") {
+    const hostPaths = [process.cwd(), ...absolutePathArguments(cliArguments)];
+    const mountedRoots = new Set();
+    for (const hostPath of hostPaths) {
+      const root = parse(hostPath).root;
+      if (mountedRoots.has(root)) continue;
+      mountedRoots.add(root);
+      const mountPoint = windowsMountPoint(hostPath);
+      ensureDirectory(Module.FS, mountPoint);
+      Module.FS.mount(Module.NODEFS, { root }, mountPoint);
     }
-    ensureDirectory(Module.FS, mountRoot);
-    Module.FS.mount(Module.NODEFS, { root: realMountRoot }, mountRoot);
-    mirroredPosixRoots.add(mountRoot);
-  }
-  Module.FS.chdir(mirroredPosixRoots.has(posixMountRoot(`${process.cwd()}/.`)) ? process.cwd() : virtualAbsolutePath(process.cwd()));
-}
-
-try {
-  printGenerationParameters(cliArguments, options);
-  const arguments_ = translateArguments(options.arguments);
-  if (options.extended) {
-    process.exitCode = runMtsdfx(Module, arguments_, options, (metadata) => convertJsonToUnicode(Module, metadata, jsonInputs.fonts));
+    Module.FS.chdir(virtualAbsolutePath(process.cwd()));
   } else {
-    process.exitCode = Module.callMain(arguments_);
-    if (jsonWritten) {
-      const metadata = JSON.parse(readFileSync(jsonInputs.jsonPath, "utf8"));
-      if (convertJsonToUnicode(Module, metadata, jsonInputs.fonts)) {
-        writeFileSync(jsonInputs.jsonPath, `${JSON.stringify(metadata)}\n`);
+    Module.FS.mount(Module.NODEFS, { root: "/" }, HOST_MOUNT);
+    const mountRoots = new Set([
+      posixMountRoot(`${process.cwd()}/.`),
+      ...absolutePathArguments(cliArguments).map(posixMountRoot),
+    ]);
+    mountRoots.delete(null);
+    for (const mountRoot of mountRoots) {
+      if (mountRoot === HOST_MOUNT) continue;
+      let realMountRoot;
+      try {
+        realMountRoot = realpathSync(mountRoot);
+        if (!statSync(realMountRoot).isDirectory()) continue;
+      } catch (error) {
+        continue;
+      }
+      ensureDirectory(Module.FS, mountRoot);
+      Module.FS.mount(Module.NODEFS, { root: realMountRoot }, mountRoot);
+      mirroredPosixRoots.add(mountRoot);
+    }
+    Module.FS.chdir(mirroredPosixRoots.has(posixMountRoot(`${process.cwd()}/.`)) ? process.cwd() : virtualAbsolutePath(process.cwd()));
+  }
+
+  try {
+    printGenerationParameters(cliArguments, options);
+    const arguments_ = translateArguments(options.arguments);
+    if (options.extended) {
+      process.exitCode = runMtsdfx(Module, arguments_, options, (metadata) => convertJsonToUnicode(Module, metadata, jsonInputs.fonts));
+    } else {
+      process.exitCode = Module.callMain(arguments_);
+      if (jsonWritten) {
+        const metadata = JSON.parse(readFileSync(jsonInputs.jsonPath, "utf8"));
+        if (convertJsonToUnicode(Module, metadata, jsonInputs.fonts)) {
+          writeFileSync(jsonInputs.jsonPath, `${JSON.stringify(metadata)}\n`);
+        }
       }
     }
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
   }
-} catch (error) {
+}
+
+main().catch((error) => {
   process.stderr.write(`${error.message}\n`);
   process.exitCode = 1;
-}
+});
